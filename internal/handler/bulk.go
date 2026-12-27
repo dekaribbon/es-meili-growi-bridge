@@ -4,11 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
-	"strings"
-
-	"fmt"
 
 	"es-meili-growi-bridge/internal/elasticsearch"
 )
@@ -76,21 +75,44 @@ type bulkAction struct {
 	} `json:"delete,omitempty"`
 }
 
-func parseNDJSON(data []byte) ([]elasticsearch.BulkOperation, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	var operations []elasticsearch.BulkOperation
-	lineNum := 0
+func readLine(r *bufio.Reader) ([]byte, bool, error) {
+	line, err := r.ReadBytes('\n')
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			if len(line) == 0 {
+				return nil, false, nil
+			}
+			return line, true, nil
+		}
+		return nil, false, err
+	}
+	return line, true, nil
+}
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+func parseNDJSON(data []byte) ([]elasticsearch.BulkOperation, error) {
+	return parseNDJSONReader(bytes.NewReader(data))
+}
+
+func parseNDJSONReader(r io.Reader) ([]elasticsearch.BulkOperation, error) {
+	reader := bufio.NewReader(r)
+	var operations []elasticsearch.BulkOperation
+
+	for {
+		rawLine, ok, err := readLine(reader)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			break
+		}
+
+		line := bytes.TrimSpace(rawLine)
+		if len(line) == 0 {
 			continue
 		}
 
-		lineNum++
-
 		var action bulkAction
-		if err := json.Unmarshal([]byte(line), &action); err != nil {
+		if err := json.Unmarshal(line, &action); err != nil {
 			return nil, err
 		}
 
@@ -102,20 +124,21 @@ func parseNDJSON(data []byte) ([]elasticsearch.BulkOperation, error) {
 			op.Index = action.Index.Index
 			op.ID = action.Index.ID
 
-			if !scanner.Scan() {
-				if err := scanner.Err(); err != nil {
-					return nil, err
-				}
+			rawDocLine, ok, err := readLine(reader)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
 				return nil, fmt.Errorf("unexpected end of NDJSON after index action")
 			}
 
-			docLine := strings.TrimSpace(scanner.Text())
-			if docLine == "" {
+			docLine := bytes.TrimSpace(rawDocLine)
+			if len(docLine) == 0 {
 				return nil, fmt.Errorf("unexpected end of NDJSON after index action")
 			}
 
 			var doc map[string]interface{}
-			if err := json.Unmarshal([]byte(docLine), &doc); err != nil {
+			if err := json.Unmarshal(docLine, &doc); err != nil {
 				return nil, err
 			}
 			op.Doc = doc
