@@ -15,6 +15,10 @@ import (
 	"es-meili-growi-bridge/internal/meilisearch"
 )
 
+func parseNDJSON(data []byte) ([]elasticsearch.BulkOperation, error) {
+	return parseNDJSONReader(bytes.NewReader(data))
+}
+
 func TestParseNDJSON_LargeDocument(t *testing.T) {
 	sizes := []struct {
 		name int
@@ -308,5 +312,34 @@ func TestBulkHandler_LargeDocumentEndToEnd(t *testing.T) {
 	gotBody, ok := receivedDocs[0]["body"].(string)
 	if !ok || gotBody != largeBody {
 		t.Fatalf("expected full %d-byte body in Meilisearch, got %d bytes (ok=%v)", len(largeBody), len(gotBody), ok)
+	}
+}
+
+func TestBulkHandler_BodyReadError(t *testing.T) {
+	meiliServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/indexes" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":[]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer meiliServer.Close()
+
+	cfg := &config.Config{
+		MeilisearchURL: meiliServer.URL,
+		ListenAddr:     ":9200",
+		LogLevel:       "debug",
+	}
+	h := NewHandlers(cfg, meilisearch.NewClient(cfg.MeilisearchURL, ""))
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	req := httptest.NewRequest(http.MethodPost, "/_bulk", &errReader{err: errors.New("stream broken")})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected HTTP 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

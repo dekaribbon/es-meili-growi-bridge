@@ -13,13 +13,7 @@ import (
 )
 
 func (h *Handlers) Bulk(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, elasticsearch.NewBadRequest("failed to read request body"))
-		return
-	}
-
-	operations, err := parseNDJSON(body)
+	operations, err := parseNDJSONReader(r.Body)
 	if err != nil {
 		writeError(w, elasticsearch.NewBadRequest("failed to parse NDJSON: "+err.Error()))
 		return
@@ -87,10 +81,6 @@ func readLine(r *bufio.Reader) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return line, true, nil
-}
-
-func parseNDJSON(data []byte) ([]elasticsearch.BulkOperation, error) {
-	return parseNDJSONReader(bytes.NewReader(data))
 }
 
 func parseNDJSONReader(r io.Reader) ([]elasticsearch.BulkOperation, error) {
