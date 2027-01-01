@@ -79,7 +79,7 @@ Request (JSON)
 | `multi_match` (most_fields) | `q` | 全文検索クエリとして抽出 |
 | `multi_match` (phrase) | 引用符でラップ | Meilisearch フレーズ検索に対応 |
 | `bool.must_not[].multi_match` | `-word` | 否定語として抽出 |
-| `bool.filter[].prefix` | `field STARTS WITH` | filter 式に変換 |
+| `bool.filter[].prefix` | `field STARTS WITH` | filter 式に変換（Meilisearch の `containsFilter` 有効化が必須） |
 | `bool.filter[].term` | `field = value` | filter 式に変換 |
 | `bool.filter[].terms` | `field IN [values]` | filter 式に変換 |
 | `bool.filter[].bool.should` | `OR` 結合 | filter 式に変換 |
@@ -153,6 +153,50 @@ export LISTEN_ADDR=:9200
 | `latest` | `master` ブランチ |
 | `<short-sha>` | 各コミット (例: `a1b2c3d`) |
 | `<branch-name>` | ブランチ名 |
+
+---
+
+## Meilisearch の必須設定（`containsFilter`）
+
+`es-meili-growi-bridge` は GROWI が検索権限フィルタ（`/trash` や `/user` などのパス前方一致フィルタ）で使用する Elasticsearch の `prefix` クエリを、Meilisearch の `STARTS WITH` フィルタ式に変換します。
+
+Meilisearch v1.12 では `CONTAINS` / `STARTS WITH` フィルタは実験的機能（`containsFilter`）としてデフォルト無効（`containsFilter: false`）になっているため、有効化していない状態では GROWI からの検索クエリがすべて HTTP 400 エラーとなります。以下のいずれかの方法で有効化してください。
+
+### 1. 起動時の環境変数で有効化（推奨）
+
+Meilisearch の起動時に環境変数 `MEILI_EXPERIMENTAL_CONTAINS_FILTER=true`（または CLI フラグ `--experimental-contains-filter`）を指定します。
+
+Docker Compose の設定例（[`deploy/compose/compose.yaml`](deploy/compose/compose.yaml)）:
+
+```yaml
+services:
+  meilisearch:
+    image: getmeili/meilisearch:v1.12
+    ports:
+      - "7700:7700"
+    environment:
+      MEILI_MASTER_KEY: "${MEILISEARCH_API_KEY:-master-key-change-in-production}"
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_EXPERIMENTAL_CONTAINS_FILTER: "true"
+    volumes:
+      - meilisearch_data:/meili_data
+```
+
+### 2. 稼働中の Meilisearch に Management API で有効化
+
+すでに稼働している Meilisearch インスタンスに対しては、`PATCH /experimental-features` でランタイム有効化できます。
+
+```bash
+# containsFilter を有効化
+curl -X PATCH 'http://localhost:7700/experimental-features' \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <MEILI_MASTER_KEY>' \
+  --data-binary '{"containsFilter": true}'
+
+# 有効化されていることを確認（"containsFilter": true であること）
+curl 'http://localhost:7700/experimental-features' \
+  -H 'Authorization: Bearer <MEILI_MASTER_KEY>'
+```
 
 ---
 
